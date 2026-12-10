@@ -3,6 +3,8 @@ name: Build Chris Basement TV APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
 
@@ -22,6 +24,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Check Game Room Back navigation
+        run: |
+          javac --release 17 -d "$RUNNER_TEMP/tv-routes" \
+            app/src/main/java/com/chrisbasement/tv/GameRoomNavigation.java \
+            tests/GameRoomNavigationTest.java
+          java -cp "$RUNNER_TEMP/tv-routes" com.chrisbasement.tv.GameRoomNavigationTest
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
