@@ -2,162 +2,204 @@ package com.chrisbasement.tv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.SharedPreferences;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.KeyEvent;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import org.json.JSONArray;
-import org.json.JSONObject;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.io.InputStream;
-import java.io.ByteArrayOutputStream;
-import java.util.ArrayList;
+import android.widget.*;
+import java.util.Locale;
 
-public class MainActivity extends Activity {
-    private static final String REGISTRY = "https://nubulator.github.io/Chris-basement/dashboards.json";
-    private static final String DEFAULT_URL = "https://nubulator.github.io/Chris-basement/index-v3822.html";
-    private WebView webView;
-    private final ArrayList<String> names = new ArrayList<>();
-    private final ArrayList<String> urls = new ArrayList<>();
-    private final ArrayList<String> ids = new ArrayList<>();
-    private SharedPreferences prefs;
-    private boolean menuOpen = false;
-    private final Handler uiHandler = new Handler(Looper.getMainLooper());
-    private int backRequestId = 0;
-
-    @Override public void onCreate(Bundle state) {
+public final class MainActivity extends Activity {
+    static final String HUB="https://isonfamilyhome.com/";
+    static final String MOBILE="https://ison-home-mobile-705590637292.web.app/";
+    static final String COMMAND="http://192.168.5.162:3002/";
+    static final String SCENES="https://ison-family-hub.web.app/living-scenes/";
+    static final String BASEMENT="https://nubulator.github.io/Chris-basement/";
+    static final String GARAGE="https://nubulator.github.io/Jim-Amys-Garage/";
+    static final int BG=0xff0a1420, PANEL=0xff15283b, LINE=0xff28445b, TEXT=0xfff4f7fa, SUB=0xffa9bed0, ACCENT=0xff54d4c4;
+    private LinearLayout root, toolbar, page;
+    private FrameLayout body;
+    private ScrollView dashboard;
+    private WebView web;
+    private TextView heading, errorText;
+    private LinearLayout errorPanel;
+    private ProgressBar loading;
+    private String currentTitle="Ison Home", lastUrl=HUB;
+    private boolean home=true;
+    private View videoView;
+    private WebChromeClient.CustomViewCallback videoCallback;
+    private String failedUrl;
+    private boolean resetHistory;
+    private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
+    private TextView text(String value,int sp,int color,boolean bold){
+        TextView t=new TextView(this); t.setText(value);t.setTextSize(sp);t.setTextColor(color);
+        if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        return t;
+    }
+    private GradientDrawable surface(int fill,int stroke,int radius) {
+        GradientDrawable d=new GradientDrawable(); d.setColor(fill); d.setCornerRadius(dp(radius)); d.setStroke(dp(1),stroke); return d;
+    }
+    private LinearLayout column(){ LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l; }
+    private LinearLayout line(){ LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l; }
+    private void click(View v,Runnable r) {v.setOnClickListener(x->r.run());v.setFocusable(true);}
+    @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512);
-        prefs = getSharedPreferences("dashboard", MODE_PRIVATE);
-        names.add("Chris' Basement"); urls.add(DEFAULT_URL); ids.add("basement");
-        webView = new WebView(this);
-        webView.setFocusable(true);
-        webView.setFocusableInTouchMode(true);
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        webView.setWebViewClient(new WebViewClient());
-        webView.setWebChromeClient(new WebChromeClient());
-        setContentView(webView);
-        loadSelected();
-        refreshRegistry();
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        root=column();root.setBackgroundColor(BG);setContentView(root);
+        toolbar=line();toolbar.setPadding(dp(12),dp(7),dp(12),dp(7));toolbar.setBackgroundColor(0xff101e2e);
+        root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(58)));
+        heading=text("ISON HOME",19,TEXT,true);
+        body=new FrameLayout(this);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        setupWeb();
+        home=true;showHome();
+        if(state!=null){String url=state.getString("url");if(url!=null && usable(url))open(state.getString("title","Ison Home"),url);}
     }
-
-    private void loadSelected() {
-        String selected = prefs.getString("selected_id", "basement");
-        int index = ids.indexOf(selected);
-        if (index < 0) index = 0;
-        webView.loadUrl(urls.get(index));
-        webView.requestFocus();
+    private TextView button(String label,Runnable action){
+        TextView b=text(label,14,TEXT,true);b.setGravity(Gravity.CENTER);b.setPadding(dp(10),0,dp(10),0);
+        b.setMinWidth(dp(48));b.setMinHeight(dp(44));b.setBackground(surface(PANEL,LINE,10));click(b,action);return b;
     }
-
-    private void refreshRegistry() {
-        new Thread(() -> {
-            HttpURLConnection connection = null;
-            try {
-                connection = (HttpURLConnection)new URL(REGISTRY + "?t=" + System.currentTimeMillis()).openConnection();
-                connection.setConnectTimeout(8000);
-                connection.setReadTimeout(8000);
-                connection.setUseCaches(false);
-                try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                    byte[] buf = new byte[4096]; int n;
-                    while ((n = input.read(buf)) != -1) output.write(buf, 0, n);
-                    JSONObject root = new JSONObject(output.toString("UTF-8"));
-                    JSONArray array = root.getJSONArray("dashboards");
-                    ArrayList<String> nextNames = new ArrayList<>(), nextUrls = new ArrayList<>(), nextIds = new ArrayList<>();
-                    for (int i = 0; i < array.length(); i++) {
-                        JSONObject item = array.getJSONObject(i);
-                        String url = item.getString("url");
-                        if (!url.startsWith("https://")) continue;
-                        nextNames.add(item.getString("name"));
-                        nextUrls.add(url);
-                        nextIds.add(item.getString("id"));
-                    }
-                    if (!nextIds.isEmpty()) runOnUiThread(() -> {
-                        names.clear(); names.addAll(nextNames);
-                        urls.clear(); urls.addAll(nextUrls);
-                        ids.clear(); ids.addAll(nextIds);
-                        loadSelected();
-                    });
-                }
-            } catch (Exception ignored) {
-                // Keep the built-in dashboard available while offline.
-            } finally { if (connection != null) connection.disconnect(); }
-        }).start();
+    private void addButton(String title,Runnable action){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-1);p.leftMargin=dp(7);
+        toolbar.addView(button(title,action),p);
     }
-
-    private void showDashboardMenu() {
-        if (menuOpen) return;
-        menuOpen = true;
-        String[] choices = names.toArray(new String[0]);
-        new AlertDialog.Builder(this)
-            .setTitle("Choose dashboard")
-            .setItems(choices, (dialog, which) -> {
-                prefs.edit().putString("selected_id", ids.get(which)).apply();
-                webView.loadUrl(urls.get(which));
-                webView.requestFocus();
-            })
-            .setNegativeButton("Cancel", (dialog, which) -> {})
-            .setOnDismissListener(dialog -> { menuOpen = false; webView.requestFocus(); })
-            .show();
+    private void renderToolbar(){
+        toolbar.removeAllViews();
+        if(!home){addButton("‹ Back",this::goBack);addButton("Home",this::showHome);}
+        heading.setText(home?"ISON HOME":currentTitle);heading.setSingleLine(true);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(0,-2,1);hlp.leftMargin=dp(9);toolbar.addView(heading,hlp);
+        if(home){addButton("About",this::about);}
+        else{addButton("Reload",this::retry);addButton("Browser",()->openExternal(currentUrl()));}
     }
-
-    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_BUTTON_START) {
-            showDashboardMenu();
-            return true;
-        }
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            // Holding Back must not leave the Game Room after returning there.
-            if (event.getRepeatCount() > 0) return true;
-            if (GameRoomNavigation.isGame(webView.getUrl())) {
-                // Cancel any pending picker fallback and route natively, even
-                // when a game has replaced its history or JavaScript is busy.
-                backRequestId++;
-                webView.loadUrl(GameRoomNavigation.HOME_URL);
-                webView.requestFocus();
-                return true;
+    private void about(){
+        new AlertDialog.Builder(this).setTitle("Ison Home · Tablet Edition").setMessage("Live family websites update without a new APK. Ison Command uses your home Wi-Fi and the existing PC service. Account access stays with each service. If a sign-in or a video cannot run inside the app, use Browser.").setPositiveButton("OK",null).show();
+    }
+    private static final String[][] HOME_TILES={
+        {"Ison Command Center","Lights, cameras, thermostat and home controls","⌂",COMMAND},
+        {"Family Hub","Calendar, meals, chores and family updates","▦",HUB},
+        {"Ison Home on the Go","Shopping list, recipes and Christmas HQ","☰",MOBILE},
+        {"Living Scenes","Backyard, aquarium and seasonal scenes","◈",SCENES},
+        {"Family Christmas Albums","Private paired family albums","▧",SCENES+"family-christmas-albums.html"},
+        {"Game Room","Family trivia and arcade games","✥",BASEMENT+"games.html"},
+        {"Chris’s Basement","Sports and basement dashboard","▣",BASEMENT},
+        {"Jim & Amy’s Garage","Garage dashboard","⌂",GARAGE},
+        {"Music Lounge","Music and entertainment","♫",BASEMENT+"music.html"},
+        {"Screensaver Studio","Family display and scenes","◉","https://ison-family-hub.web.app/screensaver/"}
+    };
+    private void showHome(){
+        if(videoView!=null)hideVideo();
+        home=true;currentTitle="Ison Home";renderToolbar();page.setVisibility(View.GONE);web.onPause();loading.setVisibility(View.GONE);errorPanel.setVisibility(View.GONE);
+        if(dashboard!=null)body.removeView(dashboard);
+        dashboard=new ScrollView(this);dashboard.setFillViewport(true);
+        LinearLayout content=column();content.setPadding(dp(20),dp(18),dp(20),dp(28));
+        dashboard.addView(content,new ScrollView.LayoutParams(-1,-2));
+        TextView eyebrow=text("HOME COMMAND CENTER",14,ACCENT,true);content.addView(eyebrow);
+        TextView welcome=text("Everything at home.",32,TEXT,true);welcome.setPadding(0,dp(6),0,dp(5));content.addView(welcome);
+        TextView note=text("Choose a room, family tool or control.",16,SUB,false);note.setPadding(0,0,0,dp(17));content.addView(note);
+        int columns=getResources().getConfiguration().screenWidthDp>=850?3:2;
+        for(int i=0;i<HOME_TILES.length;i+=columns){
+            LinearLayout row=line();row.setGravity(Gravity.TOP);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.bottomMargin=dp(12);content.addView(row,rp);
+            for(int j=0;j<columns;j++){
+                LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(148),1);if(j>0)p.leftMargin=dp(12);
+                if(i+j>=HOME_TILES.length){row.addView(new View(this),p);continue;}
+                String[] s=HOME_TILES[i+j];LinearLayout tile=column();tile.setPadding(dp(16),dp(13),dp(16),dp(12));
+                tile.setBackground(surface(i+j==0?0xff173b40:PANEL,i+j==0?0xff4ebeb6:LINE,15));
+                TextView icon=text(s[2],28,ACCENT,true);tile.addView(icon);
+                TextView title=text(s[0],17,TEXT,true);title.setPadding(0,dp(4),0,dp(4));tile.addView(title);
+                TextView desc=text(s[1],13,SUB,false);desc.setMaxLines(2);tile.addView(desc);
+                tile.setContentDescription(s[0]+": "+s[1]);click(tile,()->open(s[0],s[3]));row.addView(tile,p);
             }
-            // The embedded radar can intercept navigation; never let a stalled
-            // WebView JavaScript callback prevent the dashboard picker opening.
-            final int requestId = ++backRequestId;
-            uiHandler.postDelayed(() -> {
-                if (requestId == backRequestId && !menuOpen) {
-                    backRequestId++;
-                    showDashboardMenu();
-                }
-            }, 500);
-            try {
-                webView.evaluateJavascript(
-                    "(function(){var modal=document.getElementById('radarModal');" +
-                    "if(modal&&modal.classList.contains('open')){" +
-                    "if(typeof closeRadar==='function')closeRadar();" +
-                    "else modal.classList.remove('open');return true;}" +
-                    "return false;})()",
-                    result -> {
-                        if (requestId != backRequestId) return;
-                        backRequestId++;
-                        if (!"true".equals(result)) showDashboardMenu();
-                    });
-            } catch (Exception ignored) {
-                if (requestId == backRequestId) {
-                    backRequestId++;
-                    showDashboardMenu();
-                }
-            }
-            return true;
         }
-        return super.onKeyDown(keyCode, event);
+        TextView foot=text("Home controls require the home Wi-Fi and a running Command Center PC.",13,SUB,false);content.addView(foot);
+        body.addView(dashboard,new FrameLayout.LayoutParams(-1,-1));
     }
+    private boolean local(Uri u){
+        if(!"http".equalsIgnoreCase(u.getScheme()) || !"192.168.5.162".equals(u.getHost()))return false;
+        return u.getPort()==3002 || u.getPort()==3001 || u.getPort()==4173;
+    }
+    private boolean trustedHttps(Uri u){
+        String h=u.getHost();if(h==null || !"https".equalsIgnoreCase(u.getScheme()))return false;
+        h=h.toLowerCase(Locale.ROOT);
+        if(h.equals("isonfamilyhome.com")||h.equals("ison-family-hub.web.app")||h.equals("ison-home-mobile-705590637292.web.app"))return true;
+        if(h.equals("nubulator.github.io")){String p=u.getPath();return p!=null && (p.startsWith("/Chris-basement/")||p.startsWith("/Jim-Amys-Garage/"));}
+        return h.equals("bernie-bernie-family-card-night.nubulator.chatgpt.site");
+    }
+    private boolean usable(String url){if(url==null)return false;Uri u=Uri.parse(url);return trustedHttps(u)||local(u);}
+    private String currentUrl(){String url=web.getUrl();return failedUrl!=null?failedUrl:(url!=null&&usable(url)?url:lastUrl);}
+    private void open(String name,String url){
+        if(!usable(url)){openExternal(url);return;}
+        if(dashboard!=null){body.removeView(dashboard);dashboard=null;}home=false;currentTitle=name;lastUrl=url;failedUrl=null;renderToolbar();
+        page.setVisibility(View.VISIBLE);web.onResume();errorPanel.setVisibility(View.GONE);resetHistory=true;web.loadUrl(url);
+    }
+    private void setupWeb(){
+        page=column();body.addView(page,new FrameLayout.LayoutParams(-1,-1));
+        loading=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);loading.setMax(100);page.addView(loading,new LinearLayout.LayoutParams(-1,dp(3)));
+        FrameLayout webFrame=new FrameLayout(this);page.addView(webFrame,new LinearLayout.LayoutParams(-1,0,1));
+        web=new WebView(this);web.setBackgroundColor(BG);webFrame.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);web.getSettings().setLoadWithOverviewMode(true);
+        web.getSettings().setUseWideViewPort(true);web.getSettings().setBuiltInZoomControls(true);web.getSettings().setDisplayZoomControls(false);
+        web.getSettings().setMediaPlaybackRequiresUserGesture(true);web.getSettings().setAllowFileAccess(false);web.getSettings().setAllowContentAccess(false);
+        web.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.getSettings().setSupportMultipleWindows(false);
+        CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req){return req.isForMainFrame()&&route(req.getUrl());}
+            @Override public boolean shouldOverrideUrlLoading(WebView view,String url){return route(Uri.parse(url));}
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){if(home)return;loading.setVisibility(View.VISIBLE);loading.setProgress(0);if(usable(url))lastUrl=url;}
+            @Override public void onPageFinished(WebView v,String url){loading.setVisibility(View.GONE);if(resetHistory&&!home&&usable(url)){web.clearHistory();resetHistory=false;}CookieManager.getInstance().flush();}
+            @Override public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError err){if(req.isForMainFrame()&&!home)showError(req.getUrl().toString(),err.getDescription().toString());}
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest req,WebResourceResponse err){if(req.isForMainFrame()&&!home&&err.getStatusCode()>=500)showError(req.getUrl().toString(),"Server error "+err.getStatusCode());}
+        });
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public void onProgressChanged(WebView view,int progress){loading.setProgress(progress);loading.setVisibility(!home&&progress<100?View.VISIBLE:View.GONE);}
+            @Override public void onShowCustomView(View v,CustomViewCallback cb){if(videoView!=null){cb.onCustomViewHidden();return;}videoView=v;videoCallback=cb;body.addView(v,new FrameLayout.LayoutParams(-1,-1));toolbar.setVisibility(View.GONE);page.setVisibility(View.GONE);getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+            @Override public void onHideCustomView(){hideVideo();}
+        });
+        errorPanel=column();errorPanel.setGravity(Gravity.CENTER);errorPanel.setPadding(dp(25),dp(25),dp(25),dp(25));errorPanel.setBackgroundColor(BG);
+        TextView errorTitle=text("Unable to connect",24,TEXT,true);errorPanel.addView(errorTitle);
+        errorText=text("",16,SUB,false);errorText.setGravity(Gravity.CENTER);errorText.setPadding(0,dp(12),0,dp(20));errorPanel.addView(errorText);
+        errorPanel.addView(button("Try again",this::retry));errorPanel.addView(button("Open in browser",()->openExternal(currentUrl())));
+        webFrame.addView(errorPanel,new FrameLayout.LayoutParams(-1,-1));errorPanel.setVisibility(View.GONE);
+        web.setDownloadListener((url,ua,disposition,mime,length)->openExternal(url));
+    }
+    private boolean route(Uri uri){
+        if(usable(uri.toString()))return false;
+        // The system browser handles OAuth, external media, downloads, and vendor sites.
+        if("https".equalsIgnoreCase(uri.getScheme()))openExternal(uri.toString());
+        else Toast.makeText(this,"This link is not available in Ison Home.",Toast.LENGTH_SHORT).show();
+        return true;
+    }
+    private void openExternal(String url){
+        if(url==null)return;Uri u=Uri.parse(url);
+        if(!"https".equalsIgnoreCase(u.getScheme())&&!local(u)){Toast.makeText(this,"This address is not supported.",Toast.LENGTH_SHORT).show();return;}
+        try{startActivity(new Intent(Intent.ACTION_VIEW,u));}
+        catch(Exception e){new AlertDialog.Builder(this).setMessage("Open this address in Silk:\n"+url).setPositiveButton("OK",null).show();}
+    }
+    private void showError(String url,String msg){
+        failedUrl=url;loading.setVisibility(View.GONE);errorPanel.setVisibility(View.VISIBLE);
+        errorText.setText(local(Uri.parse(url))?"Connect the tablet to your home Wi-Fi and check that the Command Center service is running on your PC.\n\n"+msg:"Check your internet connection and try again.\n\n"+msg);
+    }
+    private void retry(){String url=currentUrl();failedUrl=null;errorPanel.setVisibility(View.GONE);if(usable(url))web.loadUrl(url);}
+    private void hideVideo(){if(videoView==null)return;body.removeView(videoView);videoView=null;toolbar.setVisibility(View.VISIBLE);if(!home)page.setVisibility(View.VISIBLE);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(videoCallback!=null){WebChromeClient.CustomViewCallback cb=videoCallback;videoCallback=null;cb.onCustomViewHidden();}}
+    private void goBack(){if(videoView!=null){hideVideo();return;}if(home){super.onBackPressed();return;}if(errorPanel.getVisibility()==View.VISIBLE){showHome();return;}if(web.canGoBack()){web.goBack();}else showHome();}
+    @Override public void onBackPressed(){goBack();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(home)showHome();}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(!home){state.putString("url",currentUrl());state.putString("title",currentTitle);}}
+    @Override protected void onPause(){super.onPause();web.onPause();CookieManager.getInstance().flush();}
+    @Override protected void onResume(){super.onResume();if(web!=null&&!home)web.onResume();}
+    @Override protected void onDestroy(){if(web!=null){web.stopLoading();web.destroy();}super.onDestroy();}
 }
-
