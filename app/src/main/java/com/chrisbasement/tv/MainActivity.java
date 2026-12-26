@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback videoCallback;
     private String failedUrl;
     private boolean resetHistory;
+    private AmbientPanel ambient;
     private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
     private TextView text(String value,int sp,int color,boolean bold){
         TextView t=new TextView(this); t.setText(value);t.setTextSize(sp);t.setTextColor(color);
@@ -66,7 +67,7 @@ public final class MainActivity extends Activity {
         body=new FrameLayout(this);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         setupWeb();
         home=true;showHome();
-        if(state!=null){String url=state.getString("url");if(url!=null && usable(url))open(state.getString("title","Ison Home"),url);}
+        if(state!=null){if(state.getBoolean("ambient"))enterAmbient();else{String url=state.getString("url");if(url!=null && usable(url))open(state.getString("title","Ison Home"),url);}}
     }
     private TextView button(String label,Runnable action){
         TextView b=text(label,14,TEXT,true);b.setGravity(Gravity.CENTER);b.setPadding(dp(10),0,dp(10),0);
@@ -82,7 +83,7 @@ public final class MainActivity extends Activity {
         heading.setText(home?"ISON HOME":currentTitle);heading.setSingleLine(true);
         heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(0,-2,1);hlp.leftMargin=dp(9);toolbar.addView(heading,hlp);
-        if(home){addButton("About",this::about);}
+        if(home){addButton("Ambient",this::enterAmbient);addButton("About",this::about);}
         else{addButton("Reload",this::retry);addButton("Browser",()->openExternal(currentUrl()));}
     }
     private void about(){
@@ -102,6 +103,7 @@ public final class MainActivity extends Activity {
     };
     private void showHome(){
         if(videoView!=null)hideVideo();
+        leaveAmbient();
         home=true;currentTitle="Ison Home";renderToolbar();page.setVisibility(View.GONE);web.onPause();loading.setVisibility(View.GONE);errorPanel.setVisibility(View.GONE);
         if(dashboard!=null)body.removeView(dashboard);
         dashboard=new ScrollView(this);dashboard.setFillViewport(true);
@@ -110,6 +112,9 @@ public final class MainActivity extends Activity {
         TextView eyebrow=text("HOME COMMAND CENTER",14,ACCENT,true);content.addView(eyebrow);
         TextView welcome=text("Everything at home.",32,TEXT,true);welcome.setPadding(0,dp(6),0,dp(5));content.addView(welcome);
         TextView note=text("Choose a room, family tool or control.",16,SUB,false);note.setPadding(0,0,0,dp(17));content.addView(note);
+        TextView ambientButton=button("◷  Ambient Mode  ·  clock, weather & today",this::enterAmbient);
+        ambientButton.setBackground(surface(0xff173b40,0xff4ebeb6,15));
+        LinearLayout.LayoutParams ambientLp=new LinearLayout.LayoutParams(-1,dp(64));ambientLp.bottomMargin=dp(14);content.addView(ambientButton,ambientLp);
         int columns=getResources().getConfiguration().screenWidthDp>=850?3:2;
         for(int i=0;i<HOME_TILES.length;i+=columns){
             LinearLayout row=line();row.setGravity(Gravity.TOP);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.bottomMargin=dp(12);content.addView(row,rp);
@@ -141,9 +146,32 @@ public final class MainActivity extends Activity {
     private boolean usable(String url){if(url==null)return false;Uri u=Uri.parse(url);return trustedHttps(u)||local(u);}
     private String currentUrl(){String url=web.getUrl();return failedUrl!=null?failedUrl:(url!=null&&usable(url)?url:lastUrl);}
     private void open(String name,String url){
+        leaveAmbient();
         if(!usable(url)){openExternal(url);return;}
         if(dashboard!=null){body.removeView(dashboard);dashboard=null;}home=false;currentTitle=name;lastUrl=url;failedUrl=null;renderToolbar();
         page.setVisibility(View.VISIBLE);web.onResume();errorPanel.setVisibility(View.GONE);resetHistory=true;web.loadUrl(url);
+    }
+    private void enterAmbient(){
+        if(ambient!=null)return;
+        open("Family Hub",HUB);
+        ambient=new AmbientPanel(this,web,this::showHome,this::showAmbientCalendar,()->open("Ison Command Center",COMMAND),()->open("Living Scenes",SCENES));
+        toolbar.setVisibility(View.GONE);
+        page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        body.addView(ambient,new FrameLayout.LayoutParams(-1,-1));
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        ambient.start();
+    }
+    private void leaveAmbient(){
+        if(ambient==null)return;
+        AmbientPanel previous=ambient;ambient=null;previous.stop();body.removeView(previous);
+        page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        toolbar.setVisibility(View.VISIBLE);
+    }
+    private void showAmbientCalendar(){
+        leaveAmbient();home=false;currentTitle="Family Hub";renderToolbar();page.setVisibility(View.VISIBLE);web.onResume();
     }
     private void setupWeb(){
         page=column();body.addView(page,new FrameLayout.LayoutParams(-1,-1));
@@ -160,7 +188,7 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req){return req.isForMainFrame()&&route(req.getUrl());}
             @Override public boolean shouldOverrideUrlLoading(WebView view,String url){return route(Uri.parse(url));}
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){if(home)return;loading.setVisibility(View.VISIBLE);loading.setProgress(0);if(usable(url))lastUrl=url;}
-            @Override public void onPageFinished(WebView v,String url){loading.setVisibility(View.GONE);if(resetHistory&&!home&&usable(url)){web.clearHistory();resetHistory=false;}CookieManager.getInstance().flush();}
+            @Override public void onPageFinished(WebView v,String url){loading.setVisibility(View.GONE);if(resetHistory&&!home&&usable(url)){web.clearHistory();resetHistory=false;}CookieManager.getInstance().flush();if(ambient!=null)ambient.refresh();}
             @Override public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError err){if(req.isForMainFrame()&&!home)showError(req.getUrl().toString(),err.getDescription().toString());}
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest req,WebResourceResponse err){if(req.isForMainFrame()&&!home&&err.getStatusCode()>=500)showError(req.getUrl().toString(),"Server error "+err.getStatusCode());}
         });
@@ -179,6 +207,7 @@ public final class MainActivity extends Activity {
     private boolean route(Uri uri){
         if(usable(uri.toString()))return false;
         // The system browser handles OAuth, external media, downloads, and vendor sites.
+        if(ambient!=null)return true;
         if("https".equalsIgnoreCase(uri.getScheme()))openExternal(uri.toString());
         else Toast.makeText(this,"This link is not available in Ison Home.",Toast.LENGTH_SHORT).show();
         return true;
@@ -195,11 +224,11 @@ public final class MainActivity extends Activity {
     }
     private void retry(){String url=currentUrl();failedUrl=null;errorPanel.setVisibility(View.GONE);if(usable(url))web.loadUrl(url);}
     private void hideVideo(){if(videoView==null)return;body.removeView(videoView);videoView=null;toolbar.setVisibility(View.VISIBLE);if(!home)page.setVisibility(View.VISIBLE);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(videoCallback!=null){WebChromeClient.CustomViewCallback cb=videoCallback;videoCallback=null;cb.onCustomViewHidden();}}
-    private void goBack(){if(videoView!=null){hideVideo();return;}if(home){super.onBackPressed();return;}if(errorPanel.getVisibility()==View.VISIBLE){showHome();return;}if(web.canGoBack()){web.goBack();}else showHome();}
+    private void goBack(){if(ambient!=null){showHome();return;}if(videoView!=null){hideVideo();return;}if(home){super.onBackPressed();return;}if(errorPanel.getVisibility()==View.VISIBLE){showHome();return;}if(web.canGoBack()){web.goBack();}else showHome();}
     @Override public void onBackPressed(){goBack();}
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(home)showHome();}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(!home){state.putString("url",currentUrl());state.putString("title",currentTitle);}}
-    @Override protected void onPause(){super.onPause();web.onPause();CookieManager.getInstance().flush();}
-    @Override protected void onResume(){super.onResume();if(web!=null&&!home)web.onResume();}
-    @Override protected void onDestroy(){if(web!=null){web.stopLoading();web.destroy();}super.onDestroy();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(ambient!=null)ambient.resize();else if(home)showHome();}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(ambient!=null){state.putBoolean("ambient",true);}else if(!home){state.putString("url",currentUrl());state.putString("title",currentTitle);}}
+    @Override protected void onPause(){super.onPause();if(ambient!=null)ambient.pauseForeground();web.onPause();CookieManager.getInstance().flush();}
+    @Override protected void onResume(){super.onResume();if(web!=null&&!home)web.onResume();if(ambient!=null)ambient.resumeForeground();}
+    @Override protected void onDestroy(){leaveAmbient();if(web!=null){web.stopLoading();web.destroy();}super.onDestroy();}
 }
