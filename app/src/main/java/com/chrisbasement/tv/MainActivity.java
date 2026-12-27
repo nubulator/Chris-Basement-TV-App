@@ -3,6 +3,10 @@ package com.chrisbasement.tv;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -25,6 +29,7 @@ import java.util.Locale;
 
 public final class MainActivity extends Activity {
     static final String HUB="https://isonfamilyhome.com/";
+    static final String LIVE_AMBIENT=HUB+"tablet-ambient/";
     static final String MOBILE="https://ison-home-mobile-705590637292.web.app/";
     static final String COMMAND="http://192.168.5.162:3002/";
     static final String SCENES="https://ison-family-hub.web.app/living-scenes/";
@@ -45,6 +50,21 @@ public final class MainActivity extends Activity {
     private String failedUrl;
     private boolean resetHistory;
     private AmbientPanel ambient;
+    private boolean liveAmbient, plugged, foreground, nightDimmed, powerReceiverRegistered;
+    private final BroadcastReceiver powerReceiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){plugged=i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;updateAmbientPower();}};
+    private boolean livePage(String url){if(url==null)return false;Uri u=Uri.parse(url);return "https".equals(u.getScheme())&&("isonfamilyhome.com".equals(u.getHost())||"ison-family-hub.web.app".equals(u.getHost()))&&("/tablet-ambient/".equals(u.getPath())||"/tablet-ambient/index.html".equals(u.getPath()));}
+    private void updateAmbientPower(){
+        if(!liveAmbient)return;
+        boolean keep=plugged&&foreground;
+        if(keep)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        WindowManager.LayoutParams a=getWindow().getAttributes();float b=keep&&nightDimmed?0.18f:WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;if(a.screenBrightness!=b){a.screenBrightness=b;getWindow().setAttributes(a);}
+        if(web!=null&&livePage(web.getUrl()))web.evaluateJavascript("if(window.isonPowerChanged)window.isonPowerChanged("+plugged+")",null);
+    }
+    private void stopLiveAmbient(){
+        if(!liveAmbient)return;liveAmbient=false;nightDimmed=false;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        WindowManager.LayoutParams a=getWindow().getAttributes();a.screenBrightness=WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;getWindow().setAttributes(a);
+        getWindow().getDecorView().setSystemUiVisibility(0);toolbar.setVisibility(View.VISIBLE);
+    }
     private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
     private TextView text(String value,int sp,int color,boolean bold){
         TextView t=new TextView(this); t.setText(value);t.setTextSize(sp);t.setTextColor(color);
@@ -66,6 +86,7 @@ public final class MainActivity extends Activity {
         heading=text("ISON HOME",19,TEXT,true);
         body=new FrameLayout(this);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         setupWeb();
+        Intent battery=registerReceiver(powerReceiver,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));powerReceiverRegistered=true;if(battery!=null)plugged=battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
         home=true;showHome();
         if(state!=null){if(state.getBoolean("ambient"))enterAmbient();else{String url=state.getString("url");if(url!=null && usable(url))open(state.getString("title","Ison Home"),url);}}
     }
@@ -87,7 +108,7 @@ public final class MainActivity extends Activity {
         else{addButton("Reload",this::retry);addButton("Browser",()->openExternal(currentUrl()));}
     }
     private void about(){
-        new AlertDialog.Builder(this).setTitle("Ison Home · Tablet Edition").setMessage("Live family websites update without a new APK. Ison Command uses your home Wi-Fi and the existing PC service. Account access stays with each service. If a sign-in or a video cannot run inside the app, use Browser.").setPositiveButton("OK",null).show();
+        new AlertDialog.Builder(this).setTitle("Ison Home · Tablet Edition").setMessage("Ambient Mode checks for live display updates automatically. Live family websites update without a new APK. Ison Command uses your home Wi-Fi and the existing PC service. Account access stays with each service. If a sign-in or a video cannot run inside the app, use Browser.").setPositiveButton("OK",null).show();
     }
     private static final String[][] HOME_TILES={
         {"Ison Command Center","Lights, cameras, thermostat and home controls","⌂",COMMAND},
@@ -141,7 +162,7 @@ public final class MainActivity extends Activity {
         h=h.toLowerCase(Locale.ROOT);
         if(h.equals("isonfamilyhome.com")||h.equals("ison-family-hub.web.app")||h.equals("ison-home-mobile-705590637292.web.app"))return true;
         if(h.equals("nubulator.github.io")){String p=u.getPath();return p!=null && (p.startsWith("/Chris-basement/")||p.startsWith("/Jim-Amys-Garage/"));}
-        return h.equals("bernie-bernie-family-card-night.nubulator.chatgpt.site");
+        return h.equals("bernie-bernie-family-card-night.nubulator.chatgpt.site")||h.equals("family-christmas-tv.nubulator.chatgpt.site");
     }
     private boolean usable(String url){if(url==null)return false;Uri u=Uri.parse(url);return trustedHttps(u)||local(u);}
     private String currentUrl(){String url=web.getUrl();return failedUrl!=null?failedUrl:(url!=null&&usable(url)?url:lastUrl);}
@@ -152,6 +173,10 @@ public final class MainActivity extends Activity {
         page.setVisibility(View.VISIBLE);web.onResume();errorPanel.setVisibility(View.GONE);resetHistory=true;web.loadUrl(url);
     }
     private void enterAmbient(){
+        if(liveAmbient)return;open("Ison Show 11",LIVE_AMBIENT);liveAmbient=true;nightDimmed=false;toolbar.setVisibility(View.GONE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);updateAmbientPower();
+    }
+    private void enterOfflineAmbient(){
         if(ambient!=null)return;
         open("Family Hub",HUB);
         ambient=new AmbientPanel(this,web,this::showHome,this::showAmbientCalendar,()->open("Ison Command Center",COMMAND),()->open("Living Scenes",SCENES));
@@ -163,6 +188,7 @@ public final class MainActivity extends Activity {
         ambient.start();
     }
     private void leaveAmbient(){
+        stopLiveAmbient();
         if(ambient==null)return;
         AmbientPanel previous=ambient;ambient=null;previous.stop();body.removeView(previous);
         page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -178,6 +204,7 @@ public final class MainActivity extends Activity {
         loading=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);loading.setMax(100);page.addView(loading,new LinearLayout.LayoutParams(-1,dp(3)));
         FrameLayout webFrame=new FrameLayout(this);page.addView(webFrame,new LinearLayout.LayoutParams(-1,0,1));
         web=new WebView(this);web.setBackgroundColor(BG);webFrame.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        web.getSettings().setUserAgentString(web.getSettings().getUserAgentString()+" IsonShow11/1.3");
         web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);web.getSettings().setLoadWithOverviewMode(true);
         web.getSettings().setUseWideViewPort(true);web.getSettings().setBuiltInZoomControls(true);web.getSettings().setDisplayZoomControls(false);
         web.getSettings().setMediaPlaybackRequiresUserGesture(true);web.getSettings().setAllowFileAccess(false);web.getSettings().setAllowContentAccess(false);
@@ -188,7 +215,7 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req){return req.isForMainFrame()&&route(req.getUrl());}
             @Override public boolean shouldOverrideUrlLoading(WebView view,String url){return route(Uri.parse(url));}
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){if(home)return;loading.setVisibility(View.VISIBLE);loading.setProgress(0);if(usable(url))lastUrl=url;}
-            @Override public void onPageFinished(WebView v,String url){loading.setVisibility(View.GONE);if(resetHistory&&!home&&usable(url)){web.clearHistory();resetHistory=false;}CookieManager.getInstance().flush();if(ambient!=null)ambient.refresh();}
+            @Override public void onPageFinished(WebView v,String url){loading.setVisibility(View.GONE);if(resetHistory&&!home&&usable(url)){web.clearHistory();resetHistory=false;}CookieManager.getInstance().flush();if(ambient!=null)ambient.refresh();if(liveAmbient)updateAmbientPower();}
             @Override public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError err){if(req.isForMainFrame()&&!home)showError(req.getUrl().toString(),err.getDescription().toString());}
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest req,WebResourceResponse err){if(req.isForMainFrame()&&!home&&err.getStatusCode()>=500)showError(req.getUrl().toString(),"Server error "+err.getStatusCode());}
         });
@@ -200,11 +227,20 @@ public final class MainActivity extends Activity {
         errorPanel=column();errorPanel.setGravity(Gravity.CENTER);errorPanel.setPadding(dp(25),dp(25),dp(25),dp(25));errorPanel.setBackgroundColor(BG);
         TextView errorTitle=text("Unable to connect",24,TEXT,true);errorPanel.addView(errorTitle);
         errorText=text("",16,SUB,false);errorText.setGravity(Gravity.CENTER);errorText.setPadding(0,dp(12),0,dp(20));errorPanel.addView(errorText);
-        errorPanel.addView(button("Try again",this::retry));errorPanel.addView(button("Open in browser",()->openExternal(currentUrl())));
+        errorPanel.addView(button("Try again",this::retry));errorPanel.addView(button("Open built-in ambient fallback",this::enterOfflineAmbient));errorPanel.addView(button("Home",this::showHome));errorPanel.addView(button("Open in browser",()->openExternal(currentUrl())));
         webFrame.addView(errorPanel,new FrameLayout.LayoutParams(-1,-1));errorPanel.setVisibility(View.GONE);
         web.setDownloadListener((url,ua,disposition,mime,length)->openExternal(url));
     }
     private boolean route(Uri uri){
+        if("ison-app".equals(uri.getScheme())){
+            if(liveAmbient&&livePage(web.getUrl())){String action=uri.getHost();if("exit".equals(action))showHome();
+                else if("controls".equals(action))open("Ison Command Center",COMMAND);
+                else if("ison".equals(action)||"gehrig".equals(action))open("Family Christmas Albums","https://family-christmas-tv.nubulator.chatgpt.site/#"+action);
+                else if("dim".equals(action)||"bright".equals(action)){
+                    boolean dim="dim".equals(action);if(nightDimmed!=dim){nightDimmed=dim;updateAmbientPower();}
+                }
+            }return true;
+        }
         if(usable(uri.toString()))return false;
         // The system browser handles OAuth, external media, downloads, and vendor sites.
         if(ambient!=null)return true;
@@ -224,11 +260,11 @@ public final class MainActivity extends Activity {
     }
     private void retry(){String url=currentUrl();failedUrl=null;errorPanel.setVisibility(View.GONE);if(usable(url))web.loadUrl(url);}
     private void hideVideo(){if(videoView==null)return;body.removeView(videoView);videoView=null;toolbar.setVisibility(View.VISIBLE);if(!home)page.setVisibility(View.VISIBLE);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(videoCallback!=null){WebChromeClient.CustomViewCallback cb=videoCallback;videoCallback=null;cb.onCustomViewHidden();}}
-    private void goBack(){if(ambient!=null){showHome();return;}if(videoView!=null){hideVideo();return;}if(home){super.onBackPressed();return;}if(errorPanel.getVisibility()==View.VISIBLE){showHome();return;}if(web.canGoBack()){web.goBack();}else showHome();}
+    private void goBack(){if(liveAmbient){showHome();return;}if(ambient!=null){showHome();return;}if(videoView!=null){hideVideo();return;}if(home){super.onBackPressed();return;}if(errorPanel.getVisibility()==View.VISIBLE){showHome();return;}if(web.canGoBack()){web.goBack();}else showHome();}
     @Override public void onBackPressed(){goBack();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(ambient!=null)ambient.resize();else if(home)showHome();}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(ambient!=null){state.putBoolean("ambient",true);}else if(!home){state.putString("url",currentUrl());state.putString("title",currentTitle);}}
-    @Override protected void onPause(){super.onPause();if(ambient!=null)ambient.pauseForeground();web.onPause();CookieManager.getInstance().flush();}
-    @Override protected void onResume(){super.onResume();if(web!=null&&!home)web.onResume();if(ambient!=null)ambient.resumeForeground();}
-    @Override protected void onDestroy(){leaveAmbient();if(web!=null){web.stopLoading();web.destroy();}super.onDestroy();}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(ambient!=null||liveAmbient){state.putBoolean("ambient",true);}else if(!home){state.putString("url",currentUrl());state.putString("title",currentTitle);}}
+    @Override protected void onPause(){super.onPause();foreground=false;updateAmbientPower();if(ambient!=null)ambient.pauseForeground();web.onPause();CookieManager.getInstance().flush();}
+    @Override protected void onResume(){super.onResume();foreground=true;updateAmbientPower();if(web!=null&&!home)web.onResume();if(ambient!=null)ambient.resumeForeground();}
+    @Override protected void onDestroy(){leaveAmbient();if(powerReceiverRegistered){unregisterReceiver(powerReceiver);powerReceiverRegistered=false;}if(web!=null){web.stopLoading();web.destroy();}super.onDestroy();}
 }

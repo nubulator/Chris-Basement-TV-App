@@ -6,11 +6,11 @@ android {
         applicationId 'com.ison.home.tablet'
         minSdk 23
         targetSdk 32
-        versionCode 3
-        versionName '1.2'
+        versionCode 4
+        versionName '1.3'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     applicationVariants.all { variant ->
-        variant.outputs.all { outputFileName = 'Ison-Home-Tablet-v1.2.apk' }
+        variant.outputs.all { outputFileName = 'Ison-Home-Tablet-v1.3.apk' }
     }
 }
